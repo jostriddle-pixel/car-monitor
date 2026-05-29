@@ -8,6 +8,7 @@ from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
+# Shared headers for AutoScout24 and Kleinanzeigen (no bot protection)
 HEADERS = {
     'User-Agent': (
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
@@ -16,6 +17,34 @@ HEADERS = {
     ),
     'Accept-Language': 'de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7',
     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+}
+
+# Mobile.de uses Akamai Bot Manager which checks for a realistic header fingerprint
+# AND requires the Akamai cookies that are set on the homepage before any search.
+MOBILE_HEADERS = {
+    'User-Agent': (
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/124.0.0.0 Safari/537.36'
+    ),
+    'Accept': (
+        'text/html,application/xhtml+xml,application/xml;q=0.9,'
+        'image/avif,image/webp,image/apng,*/*;q=0.8,'
+        'application/signed-exchange;v=b3;q=0.7'
+    ),
+    'Accept-Language': 'de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7',
+    'Accept-Encoding': 'gzip, deflate, br',
+    'Connection': 'keep-alive',
+    'Upgrade-Insecure-Requests': '1',
+    'Cache-Control': 'max-age=0',
+    'DNT': '1',
+    'Sec-Fetch-Dest': 'document',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-Site': 'none',   # overridden to same-origin on the search request
+    'Sec-Fetch-User': '?1',
+    'sec-ch-ua': '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
+    'sec-ch-ua-mobile': '?0',
+    'sec-ch-ua-platform': '"Windows"',
 }
 
 # Site-specific code mappings
@@ -83,16 +112,26 @@ def build_urls(config):
     mobile_url = f'https://suchen.mobile.de/fahrzeuge/search.html?{urlencode(mobile_params)}'
 
     # --- Kleinanzeigen ---
-    kl_params: dict = {'categoryId': '216', 'adType': 'OFFER', 'action': 'find'}
-    if keyword:
-        kl_params['keywords'] = keyword
+    # Uses a path-based search format: /s-{filters}/{keyword}/k0c216
+    # Filters are joined with '+' inside the s- segment; the keyword is a
+    # separate path segment.  The query-param approach returns 400.
+    kl_filters = []
     if max_price:
-        kl_params['maxPrice'] = max_price
+        kl_filters.append(f'preis::{max_price}')
     if year_from:
-        kl_params['minRegistrationYear'] = year_from
+        kl_filters.append(f'autos.ez_von:{year_from}')
     if year_to:
-        kl_params['maxRegistrationYear'] = year_to
-    kl_url = f'https://www.kleinanzeigen.de/s-anzeigen/autos/?{urlencode(kl_params)}'
+        kl_filters.append(f'autos.ez_bis:{year_to}')
+
+    kl_keyword_slug = keyword.replace(' ', '-').lower() if keyword else 'autos'
+
+    if kl_filters:
+        kl_url = (
+            f'https://www.kleinanzeigen.de'
+            f'/s-{"+".join(kl_filters)}/{kl_keyword_slug}/k0c216'
+        )
+    else:
+        kl_url = f'https://www.kleinanzeigen.de/s-{kl_keyword_slug}/k0c216'
 
     return {
         'autoscout24': as24_url,
@@ -138,9 +177,45 @@ def _scrape_autoscout24(url: str) -> list[dict]:
 
 def _scrape_mobile(url: str) -> list[dict]:
     listings = []
+
+    # Mobile.de's Akamai protection checks two things:
+    # 1. A realistic header fingerprint (MOBILE_HEADERS)
+    # 2. The Akamai cookies (_abck, bm_s, …) that are only issued on the
+    #    homepage — the search endpoint returns 403 without them.
+    session = requests.Session()
+    session.headers.update(MOBILE_HEADERS)
+
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=15)
+        session.get('https://www.mobile.de', timeout=15)
+        time.sleep(1)  # brief pause so the warm-up looks human
+    except Exception as e:
+        logger.debug('Mobile.de homepage warm-up failed (continuing): %s', e)
+
+    try:
+        resp = session.get(
+            url,
+            # After navigating from the homepage the browser sends same-origin
+            # Sec-Fetch-Site and a Referer — Akamai validates both.
+            headers={
+                'Referer': 'https://www.mobile.de/',
+                'Sec-Fetch-Site': 'same-origin',
+            },
+            timeout=15,
+        )
         resp.raise_for_status()
+
+        # Akamai serves a JS-challenge interstitial even on HTTP 200 when it
+        # determines the TLS fingerprint is not a real browser.  Pure-HTTP
+        # requests cannot solve this; a headless browser (e.g. Playwright) is
+        # required for reliable Mobile.de scraping.
+        if 'sec-if-cpt-container' in resp.text:
+            logger.warning(
+                'Mobile.de returned an Akamai JS challenge page — '
+                'scraping requires a headless browser (e.g. Playwright). '
+                'Skipping Mobile.de for this run.'
+            )
+            return listings
+
         soup = BeautifulSoup(resp.text, 'html.parser')
 
         for item in soup.select('.cBox-body--resultitem'):
@@ -163,6 +238,7 @@ def _scrape_mobile(url: str) -> list[dict]:
                 logger.warning('Mobile.de item parse error: %s', e)
     except Exception as e:
         logger.error('Mobile.de scrape error: %s', e)
+
     return listings
 
 
