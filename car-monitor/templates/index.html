@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Car Monitor — Get alerted when new cars appear</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: #f3f4f6;
+      color: #111827;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 40px 16px 80px;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 36px;
+    }
+    header h1 {
+      font-size: 2rem;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+      color: #111827;
+    }
+    header p {
+      margin-top: 8px;
+      color: #6b7280;
+      font-size: 0.975rem;
+    }
+
+    .card {
+      background: #fff;
+      border-radius: 14px;
+      box-shadow: 0 2px 16px rgba(0,0,0,0.08);
+      padding: 36px 40px;
+      width: 100%;
+      max-width: 560px;
+    }
+
+    /* ── Alerts ── */
+    .alert {
+      border-radius: 8px;
+      padding: 14px 18px;
+      margin-bottom: 24px;
+      font-size: 0.9rem;
+      line-height: 1.5;
+    }
+    .alert-error   { background: #fef2f2; border: 1px solid #fca5a5; color: #991b1b; }
+    .alert-success { background: #f0fdf4; border: 1px solid #86efac; color: #166534; }
+    .alert-info    { background: #eff6ff; border: 1px solid #93c5fd; color: #1d4ed8; }
+
+    .alert strong { display: block; margin-bottom: 4px; font-size: 0.95rem; }
+
+    .unsub-link {
+      display: inline-block;
+      margin-top: 8px;
+      font-size: 0.82rem;
+      word-break: break-all;
+      color: #2563eb;
+    }
+
+    /* ── Form ── */
+    .section-label {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #9ca3af;
+      margin: 24px 0 12px;
+    }
+    .section-label:first-of-type { margin-top: 0; }
+
+    .row {
+      display: grid;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .row-2 { grid-template-columns: 1fr 1fr; }
+    .row-1 { grid-template-columns: 1fr; }
+
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 0.85rem;
+      font-weight: 500;
+      color: #374151;
+    }
+
+    input, select {
+      height: 40px;
+      padding: 0 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 7px;
+      font-size: 0.9rem;
+      color: #111827;
+      background: #fff;
+      transition: border-color 0.15s, box-shadow 0.15s;
+      width: 100%;
+      appearance: none;
+      -webkit-appearance: none;
+    }
+    select {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%239ca3af' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 12px center;
+      padding-right: 34px;
+    }
+    input:focus, select:focus {
+      outline: none;
+      border-color: #2563eb;
+      box-shadow: 0 0 0 3px rgba(37,99,235,0.12);
+    }
+    input::placeholder { color: #9ca3af; }
+
+    .hint {
+      font-size: 0.75rem;
+      color: #9ca3af;
+      margin-top: 2px;
+    }
+
+    .submit-btn {
+      width: 100%;
+      margin-top: 28px;
+      height: 44px;
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      letter-spacing: 0.01em;
+      transition: background 0.15s, transform 0.1s;
+    }
+    .submit-btn:hover  { background: #1d4ed8; }
+    .submit-btn:active { transform: scale(0.99); }
+
+    footer {
+      margin-top: 28px;
+      font-size: 0.78rem;
+      color: #9ca3af;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>Car Monitor</h1>
+    <p>Get email alerts when new matching cars are listed on AutoScout24, Mobile.de &amp; Kleinanzeigen.</p>
+  </header>
+
+  <div class="card">
+
+    {% if error %}
+      <div class="alert alert-error">{{ error }}</div>
+    {% endif %}
+
+    {% if unsubscribed %}
+      <div class="alert alert-info">
+        <strong>Unsubscribed</strong>
+        You have been removed from this search alert. No more emails will be sent.
+      </div>
+    {% endif %}
+
+    {% if success %}
+      <div class="alert alert-success">
+        <strong>You're subscribed!</strong>
+        We'll email <em>{{ email }}</em> whenever new matching listings appear.
+        The first check is running now.
+      </div>
+      <div class="alert alert-info">
+        <strong>Your unsubscribe link</strong>
+        Save this link to cancel alerts at any time — it's also included in every email.
+        <br>
+        <a class="unsub-link" href="{{ unsubscribe_url }}">{{ unsubscribe_url }}</a>
+      </div>
+    {% endif %}
+
+    <form method="POST" action="/subscribe">
+
+      <div class="section-label">Vehicle</div>
+
+      <div class="row row-2">
+        <label>
+          Brand
+          <input type="text" name="brand" placeholder="e.g. Volkswagen" value="">
+        </label>
+        <label>
+          Model
+          <input type="text" name="model" placeholder="e.g. Golf" value="">
+        </label>
+      </div>
+
+      <div class="row row-2">
+        <label>
+          Fuel type
+          <select name="fuel">
+            <option value="">Any</option>
+            <option value="petrol">Petrol</option>
+            <option value="diesel">Diesel</option>
+            <option value="electric">Electric</option>
+            <option value="hybrid">Hybrid</option>
+          </select>
+        </label>
+        <label>
+          Transmission
+          <select name="gearbox">
+            <option value="">Any</option>
+            <option value="automatic">Automatic</option>
+            <option value="manual">Manual</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="section-label">Budget &amp; mileage</div>
+
+      <div class="row row-2">
+        <label>
+          Max price (€)
+          <input type="number" name="max_price" placeholder="e.g. 20000" min="0">
+        </label>
+        <label>
+          Max mileage (km)
+          <input type="number" name="max_km" placeholder="e.g. 100000" min="0">
+        </label>
+      </div>
+
+      <div class="section-label">Year range</div>
+
+      <div class="row row-2">
+        <label>
+          Year from
+          <input type="number" name="year_from" placeholder="e.g. 2018" min="1990" max="2030">
+        </label>
+        <label>
+          Year to
+          <input type="number" name="year_to" placeholder="e.g. 2023" min="1990" max="2030">
+        </label>
+      </div>
+
+      <div class="section-label">Alert settings</div>
+
+      <div class="row row-1">
+        <label>
+          Check every (hours)
+          <input type="number" name="interval_hours" value="2" min="1" max="168">
+          <span class="hint">Minimum 1 hour. A value of 2 is recommended to stay polite to the sites.</span>
+        </label>
+      </div>
+
+      <div class="row row-1">
+        <label>
+          Your Gmail address
+          <input type="email" name="email" placeholder="you@gmail.com" required>
+          <span class="hint">Alerts are sent from a Gmail account. Make sure this is a valid address.</span>
+        </label>
+      </div>
+
+      <button type="submit" class="submit-btn">Start monitoring →</button>
+
+    </form>
+  </div>
+
+  <footer>Listings sourced from AutoScout24, Mobile.de, and Kleinanzeigen.</footer>
+
+</body>
+</html>
