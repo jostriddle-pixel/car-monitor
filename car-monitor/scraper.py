@@ -186,19 +186,20 @@ def _scrape_mobile(url: str) -> list[dict]:
     session.headers.update(MOBILE_HEADERS)
 
     try:
-        session.get('https://www.mobile.de', timeout=15)
+        # Warm up on suchen.mobile.de (same origin as the search endpoint) so
+        # the Akamai cookies are scoped to the right subdomain and the
+        # subsequent request is genuinely same-origin.
+        session.get('https://suchen.mobile.de/', timeout=15)
         time.sleep(1)  # brief pause so the warm-up looks human
     except Exception as e:
-        logger.debug('Mobile.de homepage warm-up failed (continuing): %s', e)
+        logger.debug('Mobile.de warm-up failed (continuing): %s', e)
 
     try:
         resp = session.get(
             url,
-            # After navigating from the homepage the browser sends same-origin
-            # Sec-Fetch-Site and a Referer — Akamai validates both.
             headers={
-                'Referer': 'https://www.mobile.de/',
-                'Sec-Fetch-Site': 'same-origin',
+                'Referer': 'https://suchen.mobile.de/',
+                'Sec-Fetch-Site': 'same-origin',  # accurate: both requests are suchen.mobile.de
             },
             timeout=15,
         )
@@ -251,14 +252,21 @@ def _scrape_kleinanzeigen(url: str) -> list[dict]:
 
         for article in soup.select('article.aditem'):
             try:
+                # .ellipsis is the <a> tag that holds both the title text and
+                # the listing href — use it for both rather than a separate
+                # link_el.  article.select_one('a[href]') would return the
+                # image thumbnail link first, whose text node is the numeric
+                # gallery counter ("19"), causing "invalid literal for int()"
+                # if that text were ever passed to int().
                 title_el = article.select_one('.ellipsis')
-                price_el = article.select_one('strong.price-string')
-                link_el = article.select_one('a[href]')
-                if not (title_el and link_el):
+                price_el = article.select_one('.aditem-main--middle--price-shipping--price')
+                if not title_el:
                     continue
-                href = link_el['href']
+                href = title_el.get('href', '')
                 if href.startswith('/'):
                     href = 'https://www.kleinanzeigen.de' + href
+                if not href:
+                    continue
                 listings.append({
                     'title': title_el.get_text(strip=True),
                     'price': price_el.get_text(strip=True) if price_el else 'N/A',
